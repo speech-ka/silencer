@@ -1,0 +1,21 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: jdx/mise-action@v5
+      - run: gleam test
+      - run: perl build.pl "${GITHUB_REF_NAME#v}"
+      - run: gh release create "$GITHUB_REF_NAME" build/silencer.user.js --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

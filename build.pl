@@ -1,0 +1,61 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+
+sub project_version {
+    open my $project, '<', 'gleam.toml' or die "gleam.toml: $!\n";
+    while (<$project>) {
+        return $1 if /^version\s*=\s*"([^"]+)"/;
+    }
+    die "Missing version in gleam.toml\n";
+}
+
+my $version = $ARGV[0] // project_version();
+my $repository = 'https://github.com/speech-ka/silencer';
+my $download = "$repository/releases/latest/download/silencer.user.js";
+my @hosts = qw(
+    boards.4chan.org sys.4chan.org 4chan.org www.4chan.org
+    i.4cdn.org is.4chan.org is2.4chan.org
+    erischan.org www.erischan.org
+    fufufu.moe
+    kakashinenpo.com www.kakashinenpo.com
+    kissu.moe www.kissu.moe original.kissu.moe
+    lainchan.org www.lainchan.org
+    merorin.com
+    ota-ch.com www.ota-ch.com
+    ponyville.us www.ponyville.us
+    smuglo.li notso.smuglo.li smugloli.net smug.nepu.moe
+    sportschan.org www.sportschan.org
+    sushigirl.us www.sushigirl.us
+    tvch.moe
+);
+my $header = join "\n", map { "// $_" } (
+    '==UserScript==',
+    '@name         Silencer',
+    '@namespace    ' . $repository,
+    '@version      ' . $version,
+    '@description  Hide things',
+    '@homepageURL  ' . $repository,
+    '@updateURL    ' . $download,
+    '@downloadURL  ' . $download,
+    (map { '@include      ' . "https://$_/*" } @hosts),
+    (map { '@match        ' . "https://$_/*" } @hosts, qw(*.4chan.org *.4cdn.org boards.4channel.org)),
+    '@exclude      https://www.4chan.org/advertise',
+    '@exclude      https://www.4chan.org/advertise?*',
+    '@exclude      https://www.4chan.org/donate',
+    '@exclude      https://www.4chan.org/donate?*',
+    '@include      /^https?:\/\/[^/]+\/[\w-]+\/(?:thread\/\d+|res\/\d+\.html)(?:[/?#].*)?$/',
+    '@grant        GM_getValue',
+    '@grant        GM_setValue',
+    '@run-at       document-idle',
+    '@noframes',
+    '==/UserScript==',
+);
+
+system('gleam', 'build', '--warnings-as-errors') == 0 or die "Gleam build failed\n";
+
+open my $bundle, '|-', 'npx', '--yes', 'esbuild@0.28.2', '--bundle',
+    '--minify', '--legal-comments=none', "--banner:js=$header",
+    '--outfile=build/silencer.user.js' or die "npx: $!\n";
+print {$bundle} 'import { main } from "./build/dev/javascript/silencer/silencer.mjs"; main()';
+close $bundle or die "esbuild failed\n";
