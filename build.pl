@@ -47,6 +47,13 @@ my $header = join "\n", map { "// $_" } (
     '@include      /^https?:\/\/[^/]+\/[\w-]+\/(?:thread\/\d+|res\/\d+\.html)(?:[/?#].*)?$/',
     '@grant        GM_getValue',
     '@grant        GM_setValue',
+    '@grant        GM_xmlhttpRequest',
+    '@connect      i.4cdn.org',
+    '@connect      cdn.jsdelivr.net',
+    '@connect      huggingface.co',
+    '@connect      hf.co',
+    '@connect      github.com',
+    '@connect      githubusercontent.com',
     '@run-at       document-idle',
     '@noframes',
     '==/UserScript==',
@@ -54,7 +61,19 @@ my $header = join "\n", map { "// $_" } (
 
 system('gleam', 'build', '--warnings-as-errors') == 0 or die "Gleam build failed\n";
 
+my $runtime = 'build/ort-1.31.1.mjs';
+unless (-f $runtime) {
+    system('curl', '-fsSL', '-o', "$runtime.part",
+        'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.bundle.min.mjs') == 0
+        or die "ONNX Runtime download failed\n";
+    open my $check, '|-', 'sha256sum', '--check', '-' or die "$!\n";
+    print $check "51bd7168175767324ab0acfcfc4ca94a096a3826e3ebac9ccc4f195eb865f8dd  $runtime.part\n";
+    close $check or die "Incorrect runtime checksum\n";
+    rename "$runtime.part", $runtime or die "$!\n";
+}
+
 open my $bundle, '|-', 'npx', '--yes', 'esbuild@0.28.2', '--bundle',
+    "--alias:onnxruntime-web/wasm=./$runtime", '--define:import.meta.url=undefined',
     '--minify', '--legal-comments=none', "--banner:js=$header",
     '--outfile=build/silencer.user.js' or die "npx: $!\n";
 print {$bundle} 'import { main } from "./build/dev/javascript/silencer/silencer.mjs"; main()';

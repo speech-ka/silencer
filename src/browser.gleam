@@ -1,5 +1,6 @@
 import gleam/javascript/array.{type Array}
 import gleam/json.{type Json}
+import gleam/option.{type Option}
 import plinth/browser/element.{type Element}
 import plinth/browser/location.{type Location}
 import rules.{type Action}
@@ -20,6 +21,7 @@ pub fn once(post: Element, read: fn() -> a) -> a
 pub fn compile(
   rules: Json,
   report: fn(String) -> Nil,
+  classifier: Option(fn(Array(Array(Float))) -> Json),
 ) -> Result(fn(Json) -> Array(Action), String)
 
 @external(javascript, "./browser_ffi.mjs", "download")
@@ -29,6 +31,13 @@ pub fn download(rules: Json, name: String) -> Nil
 pub fn upload(
   extension: String,
   receive: fn(String, String) -> Nil,
+  report: fn(String) -> Nil,
+) -> Nil
+
+@external(javascript, "./browser_ffi.mjs", "fetch_model")
+pub fn fetch_model(
+  url: String,
+  receive: fn(String) -> Nil,
   report: fn(String) -> Nil,
 ) -> Nil
 

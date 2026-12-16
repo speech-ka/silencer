@@ -1,5 +1,6 @@
 import { Result$Ok, Result$Error } from "./gleam.mjs"
 import { Action } from "./rules.mjs"
+import { classify, request } from "./image_ffi.mjs"
 
 export const read = (key, initial) => GM_getValue(key, initial)
 export const write = (key, value) => GM_setValue(key, value)
@@ -31,8 +32,10 @@ export function once(post, extract) {
 }
 
 let observer
+let refreshPage
 export function observe(root, refresh) {
   observer?.disconnect()
+  refreshPage = refresh
   observer = new MutationObserver(records => {
     if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(
       node => node.nodeType === 1 && !node.hasAttribute("data-silencer-stub")
@@ -105,7 +108,9 @@ export function prepare(rules, compiled = new Map()) {
       }
     }
     const evaluate = context => {
-      const key = c.type === "script" ? signature + JSON.stringify(context.results) : signature
+      const key = c.type === "script"
+        ? signature + JSON.stringify([context.results, context.message.files?.map(file => file.scores)])
+        : signature
       const value = c.type === "image" || c.type === "text" ? test(context) : context.memo("", key, () => test(context))
       const actions = typeof value === "object" ? [value] : []
       const matched = !!value
@@ -150,12 +155,11 @@ const records = new Map()
 const identifiers = new Map()
 const compiled = new Map()
 
-export function compile(rules, report) {
+export function compile(rules, report, classifier) {
   try {
     const run = prepare(rules, compiled)
     const evaluated = new WeakMap()
-    return Result$Ok(message => {
-      if (evaluated.has(message)) return evaluated.get(message)
+    function evaluate(message) {
       const post = "reply:" + [message.site, message.board, message.thread, message.id].join("/")
       const changed = new Set()
       function record(key) {
@@ -188,9 +192,22 @@ export function compile(rules, report) {
       }
       const actions = run(message, memo, report)
       for (const key of changed) write(key, records.get(key))
-      const results = actions.map(a => new Action(!!a.hide, !!a.hideText, !!a.hideImage, !!a.recursive))
-      evaluated.set(message, results)
-      return results
+      return actions.map(a => new Action(!!a.hide, !!a.hideText, !!a.hideImage, !!a.recursive))
+    }
+    return Result$Ok(message => {
+      if (evaluated.has(message)) return evaluated.get(message)
+      evaluated.set(message, evaluate(message))
+      const score = classifier[0]
+      if (score && message.files.length) {
+        const current = observer
+        const active = () => observer === current
+        Promise.all(message.files.map(file => classify(file, score, active))).then(files => {
+          if (!active() || files.every((file, i) => file === message.files[i])) return
+          evaluated.set(message, evaluate({...message, files}))
+          refreshPage()
+        }).catch(error => { if (active()) report(String(error)) })
+      }
+      return evaluated.get(message)
     })
   } catch (error) {
     return Result$Error(String(error))
@@ -218,5 +235,30 @@ export function upload(extension, receive, report) {
     } catch (error) { report(String(error)) }
   }
   input.click()
+}
+
+export function fetch_model(source, receive, report) {
+  import_model(source).then(receive).catch(error => report(error.message))
+}
+
+async function import_model(source) {
+  const url = URL.parse(source)
+  if (!url || url.protocol !== "https:" || url.username || url.password) {
+    throw Error("Enter an HTTPS model URL.")
+  }
+  if (url.origin === "https://github.com") {
+    const page = url.pathname.match(/^(\/[^/]+\/[^/]+\/releases)(?:\/(latest|tag\/(.+?)))?\/?$/)
+    if (page) {
+      const [, releases, , tag] = page
+      url.pathname = tag
+        ? releases + "/download/" + tag + "/silencer-model.json"
+        : releases + "/latest/download/silencer-model.json"
+      url.search = ""
+    }
+    return request(url.href, "text")
+  }
+  const response = await fetch(url, {credentials: "omit"})
+  if (!response.ok) throw Error("Download failed (HTTP " + response.status + ").")
+  return response.text()
 }
 

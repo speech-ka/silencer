@@ -9,6 +9,7 @@ import gleam/string
 import inference
 import plinth/browser/document
 import plinth/browser/element.{type Element}
+import plinth/browser/event
 import plinth/browser/shadow
 import post.{type Filtered, type Thread}
 import ui
@@ -35,6 +36,10 @@ pub fn install() {
   let root = document.create_element("details")
   shadow.append_child(shadow, root)
   element.append_child(document.body(), host)
+  list.each(["keydown", "keypress", "keyup"], fn(name) {
+    let _ = element.add_event_listener(root, name, event.stop_propagation)
+    Nil
+  })
   ui.text(root, "style", style)
   ui.text(root, "summary", "Silencer")
   let body = ui.add(root, "div", "body")
@@ -102,6 +107,16 @@ pub fn install() {
       report(panel, _),
     )
   })
+  let remote = ui.add(main, "div", "row")
+  let model_url = ui.input(remote, "url", "Model URL", "")
+  element.set_attribute(model_url, "placeholder", "Model URL")
+  ui.button(remote, "Import from URL", fn() {
+    browser.fetch_model(
+      ui.value(model_url) |> string.trim,
+      import_models(panel, _),
+      report(panel, _),
+    )
+  })
   list.each(
     [#(recursive, "recursive"), #(same_poster, "samePoster"), #(stubs, "stubs")],
     fn(pair) {
@@ -136,7 +151,8 @@ fn report(panel: Panel, message) {
 
 fn activate(panel: Panel, rules: List(Rule)) {
   let data = definition.encode(rules)
-  case browser.compile(data, report(panel, _)) {
+  let classifier = inference.classifier(rules, browser.read("models", ""))
+  case browser.compile(data, report(panel, _), classifier) {
     Error(error) -> report(panel, error)
     Ok(evaluate) -> {
       let serialized = json.to_string(data)
@@ -261,19 +277,25 @@ fn import_rules(panel, whole) {
 
 fn import_models(panel, source) {
   case inference.load(source) {
-    Error(_) -> report(panel, "Select a Silencer model file.")
+    Error(_) -> report(panel, "The data is not a Silencer model file.")
     Ok(model) -> {
       let #(images, texts) = inference.labels(model)
-      browser.write("models", source)
-      browser.write("labels:image", string.join(images, "\n"))
-      browser.write("labels:text", string.join(texts, "\n"))
+      let merged = case inference.load(browser.read("models", "")) {
+        Ok(current) -> inference.merge(current, model)
+        Error(_) -> model
+      }
+      let #(all_images, all_texts) = inference.labels(merged)
+      browser.write("models", inference.serialize(merged))
+      browser.write("labels:image", string.join(all_images, "\n"))
+      browser.write("labels:text", string.join(all_texts, "\n"))
+      activate(panel, saved())
       report(
         panel,
         "Imported "
           <> int.to_string(list.length(images))
           <> " image and "
           <> int.to_string(list.length(texts))
-          <> " text profiles. Inference is inactive.",
+          <> " text profiles. Text inference is inactive.",
       )
     }
   }

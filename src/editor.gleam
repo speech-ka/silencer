@@ -227,14 +227,17 @@ fn draw_fields(fields, criterion) {
           label,
         )
       element.set_attribute(select, "required", "")
-      let threshold = number(fields, "Minimum confidence", confidence)
+      let #(measure, help) = case kind {
+        "image" -> #(
+          "similarity",
+          "When you enable this rule, you permit automatic downloads of the encoder, runtime and original images. Set the minimum cosine similarity to the profile.",
+        )
+        _ -> #("confidence", "Text inference is inactive.")
+      }
+      let threshold = number(fields, "Minimum " <> measure, confidence)
       element.set_attribute(threshold, "max", "100")
-      ui.text(fields, "span", "% confidence")
-      ui.text(
-        fields,
-        "small",
-        "Inference is inactive. Import model profiles from the main panel.",
-      )
+      ui.text(fields, "span", "% " <> measure)
+      ui.text(fields, "small", help)
       Nil
     }
     Group(..) -> panic
